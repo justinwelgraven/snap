@@ -21,7 +21,7 @@ jobs:
   release:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Work out version
         run: |
@@ -35,28 +35,35 @@ jobs:
         run: |
           KEYCHAIN="$RUNNER_TEMP/snap.keychain-db"
           KEYCHAIN_PW="$(uuidgen)"
-          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          test -n "$CERT_P12" || { echo "::error::Secret SIGNING_CERT_P12 is missing"; exit 1; }
+          test -n "$CERT_PASSWORD" || { echo "::error::Secret SIGNING_CERT_PASSWORD is missing"; exit 1; }
+          # Strip spaces/line breaks that can sneak in when pasting the secret.
+          printf '%s' "$CERT_P12" | tr -d ' \r\n\t' | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          CERT_PASSWORD="$(printf '%s' "$CERT_PASSWORD" | tr -d ' \r\n\t')"
           security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
           security set-keychain-settings -lut 3600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
           security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PW" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          # Trust the self-signed certificate for code signing on this runner.
-          security find-certificate -c "Snap Self-Signed" -p "$KEYCHAIN" > "$RUNNER_TEMP/cert.pem"
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
+          # Sign by the certificate's fingerprint. A self-signed certificate isn't trusted by
+          # the runner, and trusting it needs a password prompt that CI can't answer.
+          SIGN_ID="$(security find-certificate -c "Snap Self-Signed" -Z "$KEYCHAIN" | awk '/SHA-1 hash:/ {print $NF}')"
+          test -n "$SIGN_ID"
+          echo "SIGN_ID=$SIGN_ID" >> "$GITHUB_ENV"
           security find-identity -p codesigning "$KEYCHAIN"
 
       - name: Build
         run: |
-          scripts/build.sh "$VERSION" "Snap Self-Signed"
+          scripts/build.sh "$VERSION" "$SIGN_ID"
           ditto -c -k --keepParent build/Snap.app build/Snap.zip
 
       - name: Sign update and write appcast
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          echo -n "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_key"
+          test -n "$SPARKLE_PRIVATE_KEY" || { echo "::error::Secret SPARKLE_PRIVATE_KEY is missing"; exit 1; }
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | tr -d ' \r\n\t' > "$RUNNER_TEMP/sparkle_key"
           SIGNATURE="$(build/Sparkle/bin/sign_update --ed-key-file "$RUNNER_TEMP/sparkle_key" build/Snap.zip)"
           rm "$RUNNER_TEMP/sparkle_key"
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Snap.zip"
