@@ -3,6 +3,7 @@ name: Release
 # Builds, signs and publishes Snap on every push to main.
 # Each run becomes a GitHub release "v1.0.<run number>"; installed copies find it through
 # appcast.xml and offer to update. Changes that only touch .md files don't start a release.
+# A newer push cancels any build still in progress, so only the latest version is released.
 # To re-release without code changes: Actions tab → Release → Run workflow.
 on:
   push:
@@ -12,7 +13,7 @@ on:
 
 concurrency:
   group: release
-  cancel-in-progress: false
+  cancel-in-progress: true # a newer push replaces any build still running
 
 permissions:
   contents: write
