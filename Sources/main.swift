@@ -28,6 +28,7 @@ enum Action: UInt32 {
 //   ⌥⌘↑  left/right half → top quarter on that side
 //        bottom quarter  → half on that side
 //        top quarter or normal window → maximized (fills the screen, not full-screen mode)
+//        maximized       → maximized on the screen above, if there is one
 //   ⌥⌘↓  left/right half → bottom quarter on that side
 //        top quarter     → half on that side
 //        maximized       → back to its size before snapping
@@ -82,7 +83,11 @@ final class Snapper {
             case .bottomLeft?:  snap(window, to: .left, on: screen, from: slot)
             case .bottomRight?: snap(window, to: .right, on: screen, from: slot)
             case .topLeft?, .topRight?, nil: snap(window, to: .maximized, on: screen, from: slot)
-            case .maximized?:   break
+            case .maximized?:
+                // Already maximized: move up to the screen above, if there is one.
+                if let above = screenAbove(screen) {
+                    snap(window, to: .maximized, on: above, from: slot)
+                }
             }
 
         case .down:
@@ -167,6 +172,14 @@ final class Snapper {
         if let next = neighbour(of: screen, toTheLeft: toTheLeft) { return next }
         let byPosition = NSScreen.screens.sorted { axRect(of: $0.frame).minX < axRect(of: $1.frame).minX }
         return (toTheLeft ? byPosition.last : byPosition.first) ?? screen
+    }
+
+    /// The nearest screen above this one (for screens stacked vertically).
+    private func screenAbove(_ screen: NSScreen) -> NSScreen? {
+        let here = axRect(of: screen.frame)
+        return NSScreen.screens
+            .filter { axRect(of: $0.frame).maxY <= here.minY + 1 }
+            .max { axRect(of: $0.frame).maxY < axRect(of: $1.frame).maxY }
     }
 
     /// The nearest screen to the left (or right) of this one.
