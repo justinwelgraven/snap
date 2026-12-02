@@ -11,7 +11,8 @@ import ServiceManagement
 import Sparkle
 
 enum Action: UInt32 {
-    case left = 1, right, up, down
+    case left = 1, right, up, down                      // ⌥⌘ + arrows: snap
+    case moveLeft, moveRight, moveUp, moveDown          // ⌥⌘⇧ + arrows: move to another screen
 }
 
 // MARK: - Window handling (Accessibility API)
@@ -29,6 +30,10 @@ enum Action: UInt32 {
 //        bottom quarter  → half on that side
 //        top quarter or normal window → maximized (fills the screen, not full-screen mode)
 //        maximized       → maximized on the screen above, if there is one
+//
+//   ⌥⌘⇧ + arrow  move the window to the next screen in that direction (like Win + Shift + arrow).
+//        Snapped/maximized windows keep their position; others keep their relative size and place.
+//        Left/right wrap round past the last screen; up/down only move if there is a screen there.
 //   ⌥⌘↓  left/right half → bottom quarter on that side
 //        top quarter     → half on that side
 //        maximized       → back to its size before snapping
@@ -99,6 +104,11 @@ final class Snapper {
             case .maximized?:   restore(window)
             case .bottomLeft?, .bottomRight?, nil: minimize(window)
             }
+
+        case .moveLeft:  move(window, from: screen, slot: slot, to: nextScreen(after: screen, toTheLeft: true))
+        case .moveRight: move(window, from: screen, slot: slot, to: nextScreen(after: screen, toTheLeft: false))
+        case .moveUp:    move(window, from: screen, slot: slot, to: screenAbove(screen))
+        case .moveDown:  move(window, from: screen, slot: slot, to: screenBelow(screen))
         }
     }
 
@@ -143,6 +153,25 @@ final class Snapper {
         setFrame(window, rect(for: slot, on: screen))
     }
 
+    /// Moves a window to another screen, like Win + Shift + arrow. A snapped or maximized
+    /// window keeps its snap position; any other window keeps its relative size and place.
+    private func move(_ window: AXUIElement, from screen: NSScreen, slot: Slot?, to target: NSScreen?) {
+        guard let target = target, target != screen, let f = frame(of: window) else { return }
+        if let slot = slot {
+            setFrame(window, rect(for: slot, on: target))
+            return
+        }
+        let a = axRect(of: screen.visibleFrame), b = axRect(of: target.visibleFrame)
+        let sx = b.width / a.width, sy = b.height / a.height
+        let w = min((f.width * sx).rounded(), b.width)
+        let h = min((f.height * sy).rounded(), b.height)
+        var x = (b.minX + (f.minX - a.minX) * sx).rounded()
+        var y = (b.minY + (f.minY - a.minY) * sy).rounded()
+        x = min(max(x, b.minX), b.maxX - w)
+        y = min(max(y, b.minY), b.maxY - h)
+        setFrame(window, CGRect(x: x, y: y, width: w, height: h))
+    }
+
     private func restore(_ window: AXUIElement) {
         if let i = savedFrames.firstIndex(where: { CFEqual($0.window, window) }) {
             let f = savedFrames[i].frame
@@ -180,6 +209,14 @@ final class Snapper {
         return NSScreen.screens
             .filter { axRect(of: $0.frame).maxY <= here.minY + 1 }
             .max { axRect(of: $0.frame).maxY < axRect(of: $1.frame).maxY }
+    }
+
+    /// The nearest screen below this one (for screens stacked vertically).
+    private func screenBelow(_ screen: NSScreen) -> NSScreen? {
+        let here = axRect(of: screen.frame)
+        return NSScreen.screens
+            .filter { axRect(of: $0.frame).minY >= here.maxY - 1 }
+            .min { axRect(of: $0.frame).minY < axRect(of: $1.frame).minY }
     }
 
     /// The nearest screen to the left (or right) of this one.
@@ -279,14 +316,19 @@ func registerHotKeys() {
         return noErr
     }, 1, &spec, nil, nil)
 
-    let modifiers = UInt32(cmdKey | optionKey)
-    let keys: [(Int, Action)] = [
-        (kVK_LeftArrow, .left),
-        (kVK_RightArrow, .right),
-        (kVK_UpArrow, .up),
-        (kVK_DownArrow, .down),
+    let snapKeys = UInt32(cmdKey | optionKey)
+    let moveKeys = UInt32(cmdKey | optionKey | shiftKey)
+    let keys: [(Int, UInt32, Action)] = [
+        (kVK_LeftArrow, snapKeys, .left),
+        (kVK_RightArrow, snapKeys, .right),
+        (kVK_UpArrow, snapKeys, .up),
+        (kVK_DownArrow, snapKeys, .down),
+        (kVK_LeftArrow, moveKeys, .moveLeft),
+        (kVK_RightArrow, moveKeys, .moveRight),
+        (kVK_UpArrow, moveKeys, .moveUp),
+        (kVK_DownArrow, moveKeys, .moveDown),
     ]
-    for (keyCode, action) in keys {
+    for (keyCode, modifiers, action) in keys {
         var ref: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: OSType(0x534E_4150), id: action.rawValue) // 'SNAP'
         RegisterEventHotKey(UInt32(keyCode), modifiers, hotKeyID, GetApplicationEventTarget(), 0, &ref)
