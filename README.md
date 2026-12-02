@@ -19,6 +19,8 @@ Snap can open other apps for you when you plug into a dock or external display (
 
 In the Snap menu, choose **Docked Apps → Add App…** and pick the apps. From then on, when an external display connects, Snap opens any of them that aren't running yet. With **Quit Them When Undocked** on (the default), Snap quits them again when the last external display is unplugged. **Open Them Now** opens them straight away.
 
+**Natural Scrolling Off When Docked** turns macOS's natural scrolling off while an external display is connected (for a mouse wheel) and back on when it isn't (for the trackpad). This is better than reversing the mouse with a utility, which confuses plugins that read the system setting, such as FabFilter's.
+
 Turn on **Open at Login** so Snap is running when you dock.
 
 ## Install

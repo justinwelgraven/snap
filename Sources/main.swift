@@ -337,6 +337,41 @@ func registerHotKeys() {
     }
 }
 
+// MARK: - Natural scrolling
+//
+// macOS has one natural-scrolling setting for both trackpad and mouse. Mouse utilities that
+// reverse the wheel confuse plugins that read this setting (FabFilter's knobs turn the wrong
+// way), so Snap can switch the setting itself: off when docked, on when not.
+
+enum NaturalScrolling {
+    private static let key = "com.apple.swipescrolldirection" as CFString
+    private typealias DefaultConnection = @convention(c) () -> Int32
+    private typealias SetDirection = @convention(c) (Int32, Bool) -> Void
+
+    static var isOn: Bool {
+        CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication) as? Bool ?? true
+    }
+
+    static func set(_ on: Bool) {
+        guard on != isOn else { return }
+        // Private CoreGraphics calls (what System Settings uses), looked up at run time so a
+        // future macOS without them just does nothing instead of crashing.
+        let everywhere = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+        guard let connSym = dlsym(everywhere, "_CGSDefaultConnection"),
+              let setSym = dlsym(everywhere, "CGSSetSwipeScrollDirection") else { return }
+        let connection = unsafeBitCast(connSym, to: DefaultConnection.self)()
+        unsafeBitCast(setSym, to: SetDirection.self)(connection, on)
+
+        // Save it too, so it sticks and System Settings shows the right state.
+        CFPreferencesSetValue(key, on ? kCFBooleanTrue : kCFBooleanFalse,
+                              kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        DistributedNotificationCenter.default().postNotificationName(
+            NSNotification.Name("SwipeScrollDirectionDidChangeNotification"),
+            object: nil, userInfo: nil, deliverImmediately: true)
+    }
+}
+
 // MARK: - Docked apps
 //
 // Opens chosen apps (mouse/keyboard tools and the like) when an external display connects,
@@ -345,6 +380,7 @@ func registerHotKeys() {
 final class DockedApps {
     private let appsKey = "dockedApps"
     private let quitKey = "quitDockedAppsWhenUndocked"
+    private let scrollKey = "naturalScrollingOffWhenDocked"
     private var pendingCheck: DispatchWorkItem?
     private var wasDocked: Bool?
 
@@ -357,6 +393,15 @@ final class DockedApps {
     var quitWhenUndocked: Bool {
         get { UserDefaults.standard.object(forKey: quitKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: quitKey) }
+    }
+
+    /// Natural scrolling off while docked (for a mouse), on while not (for the trackpad).
+    var switchNaturalScrolling: Bool {
+        get { UserDefaults.standard.bool(forKey: scrollKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: scrollKey)
+            if newValue { NaturalScrolling.set(!isDocked) }
+        }
     }
 
     /// Docked = at least one screen that isn't the built-in display.
@@ -403,6 +448,9 @@ final class DockedApps {
 
     private func check() {
         let docked = isDocked
+        if switchNaturalScrolling && docked != wasDocked {
+            NaturalScrolling.set(!docked)
+        }
         if docked && wasDocked != true {
             launch(apps)
         } else if !docked && wasDocked == true && quitWhenUndocked {
@@ -543,6 +591,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quit.target = self
         quit.state = dockedApps.quitWhenUndocked ? .on : .off
         dockedMenu.addItem(quit)
+
+        dockedMenu.addItem(.separator())
+        let scroll = NSMenuItem(title: "Natural Scrolling Off When Docked", action: #selector(toggleNaturalScrolling), keyEquivalent: "")
+        scroll.target = self
+        scroll.state = dockedApps.switchNaturalScrolling ? .on : .off
+        dockedMenu.addItem(scroll)
+    }
+
+    @objc func toggleNaturalScrolling() {
+        dockedApps.switchNaturalScrolling.toggle()
     }
 
     @objc func addDockedApp() {
