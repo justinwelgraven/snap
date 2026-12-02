@@ -26,7 +26,7 @@ Heads-up: ⌥⌘←/→ also switches tabs in Chrome and some editors. While Sna
 
 ## Releasing a new version
 
-Push a version tag. GitHub Actions builds, signs and publishes it, and installed copies update themselves:
+On GitHub, go to **Actions → Release → Run workflow** and enter the new version number (for example `1.0.1`). GitHub builds, signs and publishes it, and installed copies update themselves. Pushing a tag works too:
 
 ```bash
 git tag v1.0.1

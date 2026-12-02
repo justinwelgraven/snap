@@ -1,8 +1,14 @@
 name: Release
 
-# Push a tag like v1.0.1 to build, sign and publish a new version.
-# Installed copies of Snap pick it up automatically through appcast.xml.
+# Start a release from GitHub: Actions → Release → Run workflow → enter a version (e.g. 1.0.1).
+# Pushing a tag like v1.0.1 works too.
+# Installed copies of Snap pick up new releases automatically through appcast.xml.
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number, e.g. 1.0.1"
+        required: true
   push:
     tags: ["v*"]
 
@@ -14,6 +20,15 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Work out version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then VERSION="$INPUT_VERSION"; else VERSION="${GITHUB_REF_NAME#v}"; fi
+          VERSION="${VERSION#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
 
       - name: Import signing certificate
         env:
@@ -36,8 +51,6 @@ jobs:
 
       - name: Build
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           scripts/build.sh "$VERSION" "Snap Self-Signed"
           ditto -c -k --keepParent build/Snap.app build/Snap.zip
 
@@ -48,7 +61,7 @@ jobs:
           echo -n "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle_key"
           SIGNATURE="$(build/Sparkle/bin/sign_update --ed-key-file "$RUNNER_TEMP/sparkle_key" build/Snap.zip)"
           rm "$RUNNER_TEMP/sparkle_key"
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Snap.zip"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Snap.zip"
           cat > build/appcast.xml <<XML
           <?xml version="1.0" encoding="utf-8"?>
           <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -60,7 +73,7 @@ jobs:
                 <sparkle:version>${VERSION}</sparkle:version>
                 <sparkle:shortVersionString>${VERSION}</sparkle:shortVersionString>
                 <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-                <link>https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}</link>
+                <link>https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}</link>
                 <enclosure url="${URL}" type="application/octet-stream" ${SIGNATURE} />
               </item>
             </channel>
@@ -72,5 +85,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/Snap.zip build/appcast.xml \
-            --title "Snap $VERSION" --generate-notes
+          gh release create "$TAG" build/Snap.zip build/appcast.xml \
+            --target "$GITHUB_SHA" --title "Snap $VERSION" --generate-notes
