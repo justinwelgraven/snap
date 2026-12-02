@@ -9,6 +9,7 @@ import Cocoa
 import Carbon.HIToolbox
 import ServiceManagement
 import Sparkle
+import UniformTypeIdentifiers
 
 enum Action: UInt32 {
     case left = 1, right, up, down                      // ⌥⌘ + arrows: snap
@@ -336,11 +337,104 @@ func registerHotKeys() {
     }
 }
 
+// MARK: - Docked apps
+//
+// Opens chosen apps (mouse/keyboard tools and the like) when an external display connects,
+// and optionally quits them again when the last external display goes away.
+
+final class DockedApps {
+    private let appsKey = "dockedApps"
+    private let quitKey = "quitDockedAppsWhenUndocked"
+    private var pendingCheck: DispatchWorkItem?
+    private var wasDocked: Bool?
+
+    /// The chosen apps, stored as paths to their .app bundles.
+    var apps: [URL] {
+        get { (UserDefaults.standard.stringArray(forKey: appsKey) ?? []).map { URL(fileURLWithPath: $0) } }
+        set { UserDefaults.standard.set(newValue.map { $0.path }, forKey: appsKey) }
+    }
+
+    var quitWhenUndocked: Bool {
+        get { UserDefaults.standard.object(forKey: quitKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: quitKey) }
+    }
+
+    /// Docked = at least one screen that isn't the built-in display.
+    var isDocked: Bool {
+        NSScreen.screens.contains { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            else { return false }
+            return CGDisplayIsBuiltin(id) == 0
+        }
+    }
+
+    func start() {
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleCheck()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                          object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleCheck()
+        }
+        scheduleCheck()
+    }
+
+    func add(_ urls: [URL]) {
+        let own = Bundle.main.bundleURL.standardizedFileURL
+        let new = urls.map { $0.standardizedFileURL }.filter { $0 != own && !apps.contains($0) }
+        apps += new
+        if isDocked { launch(new) }
+    }
+
+    func remove(_ url: URL) {
+        apps.removeAll { $0 == url }
+    }
+
+    func launchAll() { launch(apps) }
+
+    // Screens change several times while a dock connects; act once things have settled.
+    private func scheduleCheck() {
+        pendingCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.check() }
+        pendingCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func check() {
+        let docked = isDocked
+        if docked && wasDocked != true {
+            launch(apps)
+        } else if !docked && wasDocked == true && quitWhenUndocked {
+            // Only after actually undocking, so starting Snap on the laptop alone quits nothing.
+            for url in apps { running(url).forEach { $0.terminate() } }
+        }
+        wasDocked = docked
+    }
+
+    private func launch(_ urls: [URL]) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        config.addsToRecentItems = false
+        for url in urls where running(url).isEmpty {
+            NSWorkspace.shared.openApplication(at: url, configuration: config)
+        }
+    }
+
+    private func running(_ url: URL) -> [NSRunningApplication] {
+        guard let id = Bundle(url: url)?.bundleIdentifier else { return [] }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+    }
+}
+
+let dockedApps = DockedApps()
+
 // MARK: - Menu bar app
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem?
     var loginItem: NSMenuItem?
+    let dockedMenu = NSMenu()
 
     // Checks GitHub for new versions in the background (see SUFeedURL in Info.plist).
     let updater = SPUStandardUpdaterController(startingUpdater: true,
@@ -364,6 +458,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updates.target = updater
         menu.addItem(updates)
 
+        let docked = NSMenuItem(title: "Docked Apps", action: nil, keyEquivalent: "")
+        docked.submenu = dockedMenu
+        menu.addItem(docked)
+
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         menu.addItem(login)
@@ -376,6 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
 
         registerHotKeys()
+        dockedApps.start()
     }
 
     // Same shape as the app icon: a left half and two right quarters.
@@ -404,6 +503,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        rebuildDockedMenu()
+    }
+
+    // MARK: Docked Apps submenu
+
+    func rebuildDockedMenu() {
+        dockedMenu.removeAllItems()
+        dockedMenu.addItem(NSMenuItem(title: "Open when an external display connects:", action: nil, keyEquivalent: ""))
+
+        let apps = dockedApps.apps
+        if apps.isEmpty {
+            dockedMenu.addItem(NSMenuItem(title: "No apps yet", action: nil, keyEquivalent: ""))
+        }
+        for url in apps {
+            let item = NSMenuItem(title: url.deletingPathExtension().lastPathComponent, action: nil, keyEquivalent: "")
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+
+            let remove = NSMenuItem(title: "Remove", action: #selector(removeDockedApp(_:)), keyEquivalent: "")
+            remove.target = self
+            remove.representedObject = url
+            item.submenu = NSMenu()
+            item.submenu?.addItem(remove)
+            dockedMenu.addItem(item)
+        }
+
+        dockedMenu.addItem(.separator())
+        let add = NSMenuItem(title: "Add App…", action: #selector(addDockedApp), keyEquivalent: "")
+        add.target = self
+        dockedMenu.addItem(add)
+
+        let openNow = NSMenuItem(title: "Open Them Now", action: #selector(openDockedAppsNow), keyEquivalent: "")
+        openNow.target = self
+        dockedMenu.addItem(openNow)
+
+        let quit = NSMenuItem(title: "Quit Them When Undocked", action: #selector(toggleQuitWhenUndocked), keyEquivalent: "")
+        quit.target = self
+        quit.state = dockedApps.quitWhenUndocked ? .on : .off
+        dockedMenu.addItem(quit)
+    }
+
+    @objc func addDockedApp() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose apps to open when docked"
+        panel.prompt = "Add"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        NSApp.activate(ignoringOtherApps: true)   // menu bar apps need this to show the panel in front
+        if panel.runModal() == .OK {
+            dockedApps.add(panel.urls)
+        }
+    }
+
+    @objc func removeDockedApp(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL {
+            dockedApps.remove(url)
+        }
+    }
+
+    @objc func openDockedAppsNow() {
+        dockedApps.launchAll()
+    }
+
+    @objc func toggleQuitWhenUndocked() {
+        dockedApps.quitWhenUndocked.toggle()
     }
 
     @objc func toggleLogin() {
