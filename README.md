@@ -1,15 +1,16 @@
 # Snap
 
-A tiny menu bar app for macOS that snaps windows with the keyboard.
+A tiny menu bar app for macOS that snaps windows with the keyboard, the way Windows 11 does.
 
-| Shortcut | Result |
+It works like Windows 11's Win + arrow keys, using **⌥⌘ + arrows**:
+
+| Shortcut | What happens |
 | --- | --- |
-| ⌥⌘← | Left half, full height |
-| ⌥⌘→ | Right half, full height |
-| ⌥⌘↑ | Top quarter on the side the window is on |
-| ⌥⌘↓ | Bottom quarter on the side the window is on |
+| ⌥⌘← / ⌥⌘→ | Snap to the left / right half. Press again to move to the next screen (or the other half if you have one screen). From the opposite half, it goes back to its original size. From a quarter, it moves to the quarter on that side. |
+| ⌥⌘↑ | From a half: top quarter on that side. From a bottom quarter: back to the half. From a top quarter or a normal window: maximize. |
+| ⌥⌘↓ | From a half: bottom quarter on that side. From a top quarter: back to the half. From maximized: back to its original size. From a bottom quarter or a normal window: minimize. |
 
-So ⌥⌘← then ⌥⌘↑ gives you the top-left quarter. It works on whichever screen the window is on.
+So ⌥⌘← then ⌥⌘↑ gives you the top-left quarter. Maximize fills the screen without going into full-screen mode.
 
 ## Install
 

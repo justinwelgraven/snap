@@ -1,8 +1,5 @@
-// Snap — a tiny window snapper for macOS.
-//
-//   ⌥⌘←  left half (full height)        ⌥⌘→  right half (full height)
-//   ⌥⌘↑  top quarter on the side the window is on
-//   ⌥⌘↓  bottom quarter on the side the window is on
+// Snap — Windows 11-style window snapping for macOS, on ⌥⌘ + arrows.
+// The exact behaviour of each shortcut is described above the Snapper class.
 //
 // Needs permission to control other apps' windows:
 //   macOS 27.3+: System Settings → Privacy & Security → System & App Protection Override
@@ -18,40 +15,185 @@ enum Action: UInt32 {
 }
 
 // MARK: - Window handling (Accessibility API)
+//
+// Mirrors Windows 11's Win + arrow behaviour:
+//
+//   ⌥⌘←  normal/maximized → left half
+//        left half        → right half of the screen to the left (or of this screen if there is none)
+//        right half       → back to the size and place it had before snapping
+//        top-/bottom-right quarter → top-/bottom-left quarter
+//        top-/bottom-left quarter  → top-/bottom-right quarter of the screen to the left (or this screen)
+//   ⌥⌘→  the mirror image of ⌥⌘←
+//   ⌥⌘↑  left/right half → top quarter on that side
+//        bottom quarter  → half on that side
+//        top quarter or normal window → maximized (fills the screen, not full-screen mode)
+//   ⌥⌘↓  left/right half → bottom quarter on that side
+//        top quarter     → half on that side
+//        maximized       → back to its size before snapping
+//        bottom quarter or normal window → minimized to the Dock
+
+enum Slot: CaseIterable {
+    case left, right, topLeft, topRight, bottomLeft, bottomRight, maximized
+}
 
 final class Snapper {
+
+    /// Frames windows had before Snap first moved them, so they can be restored.
+    private var savedFrames: [(window: AXUIElement, frame: CGRect)] = []
 
     func perform(_ action: Action) {
         // No AXIsProcessTrusted() check here: on newer macOS a per-app grant
         // may report false even though moving windows in that app works.
-        guard let window = focusedWindow(), let current = frame(of: window) else {
+        guard let window = focusedWindow(), let current = frame(of: window),
+              let screen = screen(containing: current) else {
             NSSound.beep()
             return
         }
-        guard let screen = screen(containing: current) else { return }
-        let area = axRect(of: screen.visibleFrame)   // excludes menu bar + Dock
+        let slot = self.slot(of: current, on: screen)
 
-        let halfW = (area.width / 2).rounded()
-        let halfH = (area.height / 2).rounded()
-
-        // Which side is the window on right now? Decided by its centre.
-        let onLeft = current.midX <= area.midX
-        let x = onLeft ? area.minX : area.minX + halfW
-        let w = onLeft ? halfW : area.width - halfW
-
-        let target: CGRect
         switch action {
         case .left:
-            target = CGRect(x: area.minX, y: area.minY, width: halfW, height: area.height)
+            switch slot {
+            case .right?:       restore(window)
+            case .topRight?:    snap(window, to: .topLeft, on: screen, from: slot)
+            case .bottomRight?: snap(window, to: .bottomLeft, on: screen, from: slot)
+            case .left?:        snap(window, to: .right, on: neighbour(of: screen, toTheLeft: true) ?? screen, from: slot)
+            case .topLeft?:     snap(window, to: .topRight, on: neighbour(of: screen, toTheLeft: true) ?? screen, from: slot)
+            case .bottomLeft?:  snap(window, to: .bottomRight, on: neighbour(of: screen, toTheLeft: true) ?? screen, from: slot)
+            case .maximized?, nil: snap(window, to: .left, on: screen, from: slot)
+            }
+
         case .right:
-            target = CGRect(x: area.minX + halfW, y: area.minY, width: area.width - halfW, height: area.height)
+            switch slot {
+            case .left?:        restore(window)
+            case .topLeft?:     snap(window, to: .topRight, on: screen, from: slot)
+            case .bottomLeft?:  snap(window, to: .bottomRight, on: screen, from: slot)
+            case .right?:       snap(window, to: .left, on: neighbour(of: screen, toTheLeft: false) ?? screen, from: slot)
+            case .topRight?:    snap(window, to: .topLeft, on: neighbour(of: screen, toTheLeft: false) ?? screen, from: slot)
+            case .bottomRight?: snap(window, to: .bottomLeft, on: neighbour(of: screen, toTheLeft: false) ?? screen, from: slot)
+            case .maximized?, nil: snap(window, to: .right, on: screen, from: slot)
+            }
+
         case .up:
-            target = CGRect(x: x, y: area.minY, width: w, height: halfH)
+            switch slot {
+            case .left?:        snap(window, to: .topLeft, on: screen, from: slot)
+            case .right?:       snap(window, to: .topRight, on: screen, from: slot)
+            case .bottomLeft?:  snap(window, to: .left, on: screen, from: slot)
+            case .bottomRight?: snap(window, to: .right, on: screen, from: slot)
+            case .topLeft?, .topRight?, nil: snap(window, to: .maximized, on: screen, from: slot)
+            case .maximized?:   break
+            }
+
         case .down:
-            target = CGRect(x: x, y: area.minY + halfH, width: w, height: area.height - halfH)
+            switch slot {
+            case .left?:        snap(window, to: .bottomLeft, on: screen, from: slot)
+            case .right?:       snap(window, to: .bottomRight, on: screen, from: slot)
+            case .topLeft?:     snap(window, to: .left, on: screen, from: slot)
+            case .topRight?:    snap(window, to: .right, on: screen, from: slot)
+            case .maximized?:   restore(window)
+            case .bottomLeft?, .bottomRight?, nil: minimize(window)
+            }
         }
-        setFrame(window, target)
     }
+
+    // MARK: Layout
+
+    private func rect(for slot: Slot, on screen: NSScreen) -> CGRect {
+        let a = axRect(of: screen.visibleFrame)   // excludes menu bar + Dock
+        let halfW = (a.width / 2).rounded()
+        let halfH = (a.height / 2).rounded()
+        switch slot {
+        case .left:        return CGRect(x: a.minX, y: a.minY, width: halfW, height: a.height)
+        case .right:       return CGRect(x: a.minX + halfW, y: a.minY, width: a.width - halfW, height: a.height)
+        case .topLeft:     return CGRect(x: a.minX, y: a.minY, width: halfW, height: halfH)
+        case .topRight:    return CGRect(x: a.minX + halfW, y: a.minY, width: a.width - halfW, height: halfH)
+        case .bottomLeft:  return CGRect(x: a.minX, y: a.minY + halfH, width: halfW, height: a.height - halfH)
+        case .bottomRight: return CGRect(x: a.minX + halfW, y: a.minY + halfH, width: a.width - halfW, height: a.height - halfH)
+        case .maximized:   return a
+        }
+    }
+
+    /// Which snap position the window is in now, if any. Some apps (like Terminal) only
+    /// resize in steps, so a little slack is allowed.
+    private func slot(of frame: CGRect, on screen: NSScreen) -> Slot? {
+        let tolerance: CGFloat = 30
+        for slot in Slot.allCases {
+            let r = rect(for: slot, on: screen)
+            if abs(frame.minX - r.minX) <= tolerance, abs(frame.minY - r.minY) <= tolerance,
+               abs(frame.maxX - r.maxX) <= tolerance, abs(frame.maxY - r.maxY) <= tolerance {
+                return slot
+            }
+        }
+        return nil
+    }
+
+    private func snap(_ window: AXUIElement, to slot: Slot, on screen: NSScreen, from current: Slot?) {
+        // Moving a free-floating window: remember where it was, for restoring later.
+        if current == nil, let f = frame(of: window) {
+            forget(window)
+            savedFrames.append((window, f))
+            if savedFrames.count > 100 { savedFrames.removeFirst() }
+        }
+        setFrame(window, rect(for: slot, on: screen))
+    }
+
+    private func restore(_ window: AXUIElement) {
+        if let i = savedFrames.firstIndex(where: { CFEqual($0.window, window) }) {
+            let f = savedFrames[i].frame
+            savedFrames.remove(at: i)
+            setFrame(window, f)
+        } else if let current = frame(of: window), let screen = screen(containing: current) {
+            // Never snapped by Snap: fall back to a centred window, two-thirds of the screen.
+            let a = axRect(of: screen.visibleFrame)
+            let w = (a.width * 2 / 3).rounded(), h = (a.height * 2 / 3).rounded()
+            setFrame(window, CGRect(x: a.midX - w / 2, y: a.midY - h / 2, width: w, height: h))
+        }
+    }
+
+    private func forget(_ window: AXUIElement) {
+        savedFrames.removeAll { CFEqual($0.window, window) }
+    }
+
+    private func minimize(_ window: AXUIElement) {
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+    }
+
+    // MARK: Screens
+
+    /// The nearest screen to the left (or right) of this one.
+    private func neighbour(of screen: NSScreen, toTheLeft: Bool) -> NSScreen? {
+        let here = axRect(of: screen.frame)
+        let candidates = NSScreen.screens.filter { other in
+            let r = axRect(of: other.frame)
+            return toTheLeft ? r.maxX <= here.minX + 1 : r.minX >= here.maxX - 1
+        }
+        return toTheLeft
+            ? candidates.max { axRect(of: $0.frame).maxX < axRect(of: $1.frame).maxX }
+            : candidates.min { axRect(of: $0.frame).minX < axRect(of: $1.frame).minX }
+    }
+
+    // Accessibility uses top-left origin; NSScreen uses bottom-left. Convert.
+    private func axRect(of r: NSRect) -> CGRect {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? r.height
+        return CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
+    }
+
+    // The screen that holds most of the window.
+    private func screen(containing window: CGRect) -> NSScreen? {
+        var best: NSScreen?
+        var bestArea: CGFloat = -1
+        for screen in NSScreen.screens {
+            let i = axRect(of: screen.frame).intersection(window)
+            let area = i.isNull ? 0 : i.width * i.height
+            if area > bestArea {
+                bestArea = area
+                best = screen
+            }
+        }
+        return best ?? NSScreen.main
+    }
+
+    // MARK: Accessibility plumbing
 
     private func focusedWindow() -> AXUIElement? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
@@ -78,7 +220,7 @@ final class Snapper {
     private func setFrame(_ window: AXUIElement, _ rect: CGRect) {
         var point = rect.origin
         var size = rect.size
-        // Size → position → size: avoids windows getting clamped when they move.
+        // Size → position → size: avoids windows getting clamped when they move between screens.
         if let s = AXValueCreate(.cgSize, &size) {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, s)
         }
@@ -88,27 +230,6 @@ final class Snapper {
         if let s = AXValueCreate(.cgSize, &size) {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, s)
         }
-    }
-
-    // Accessibility uses top-left origin; NSScreen uses bottom-left. Convert.
-    private func axRect(of r: NSRect) -> CGRect {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? r.height
-        return CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
-    }
-
-    // The screen that holds most of the window.
-    private func screen(containing window: CGRect) -> NSScreen? {
-        var best: NSScreen?
-        var bestArea: CGFloat = -1
-        for screen in NSScreen.screens {
-            let i = axRect(of: screen.frame).intersection(window)
-            let area = i.isNull ? 0 : i.width * i.height
-            if area > bestArea {
-                bestArea = area
-                best = screen
-            }
-        }
-        return best ?? NSScreen.main
     }
 }
 
