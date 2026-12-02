@@ -26,12 +26,7 @@ Heads-up: ⌥⌘←/→ also switches tabs in Chrome and some editors. While Sna
 
 ## Releasing a new version
 
-On GitHub, go to **Actions → Release → Run workflow** and enter the new version number (for example `1.0.1`). GitHub builds, signs and publishes it, and installed copies update themselves. Pushing a tag works too:
-
-```bash
-git tag v1.0.1
-git push origin v1.0.1
-```
+Every push to `main` builds, signs and publishes a new version (`1.0.<build number>`), and installed copies update themselves. Changes that only touch `.md` files are skipped. To re-release without code changes, go to **Actions → Release → Run workflow**.
 
 The workflow needs three repository secrets: `SIGNING_CERT_P12`, `SIGNING_CERT_PASSWORD` and `SPARKLE_PRIVATE_KEY`.
 
