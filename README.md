@@ -18,9 +18,9 @@ So ⌥⌘← then ⌥⌘↑ gives you the top-left quarter. It works on whicheve
 3. Let Snap move windows:
    - **macOS 27.3 and later:** System Settings → Privacy & Security → **System & App Protection Override** → add Snap.
    - **Earlier macOS:** System Settings → Privacy & Security → **Accessibility** → turn on Snap.
-4. Optional: click **◧** in the menu bar and choose **Open at Login**.
+4. Optional: click the Snap icon in the menu bar and choose **Open at Login**.
 
-Snap checks for updates once a day and offers to install them. You can also choose **Check for Updates…** from the ◧ menu.
+Snap checks for updates once a day and offers to install them. You can also choose **Check for Updates…** from the Snap menu.
 
 Heads-up: ⌥⌘←/→ also switches tabs in Chrome and some editors. While Snap is running, it takes over those keys.
 

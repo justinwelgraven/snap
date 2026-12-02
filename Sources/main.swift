@@ -164,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "◧"
+        item.button?.image = menuBarIcon()
 
         let menu = NSMenu()
         menu.delegate = self
@@ -191,6 +191,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
 
         registerHotKeys()
+    }
+
+    // Same shape as the app icon: a left half and two right quarters.
+    // A template image, so macOS tints it for light/dark menu bars.
+    func menuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            let gap: CGFloat = 1.5, r: CGFloat = 1.5
+            let x0: CGFloat = 2, y0: CGFloat = 2.5, x1: CGFloat = 16, y1: CGFloat = 15.5
+            let mx = (x0 + x1) / 2, my = (y0 + y1) / 2
+
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x0, y: y0, width: mx - gap / 2 - x0, height: y1 - y0),
+                         xRadius: r, yRadius: r).fill()
+            NSColor.black.withAlphaComponent(0.6).setFill()
+            NSBezierPath(roundedRect: NSRect(x: mx + gap / 2, y: y0, width: x1 - mx - gap / 2, height: my - gap / 2 - y0),
+                         xRadius: r, yRadius: r).fill()
+            NSColor.black.withAlphaComponent(0.35).setFill()
+            NSBezierPath(roundedRect: NSRect(x: mx + gap / 2, y: my + gap / 2, width: x1 - mx - gap / 2, height: y1 - my - gap / 2),
+                         xRadius: r, yRadius: r).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Snap"
+        return image
     }
 
     func menuWillOpen(_ menu: NSMenu) {
