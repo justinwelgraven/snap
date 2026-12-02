@@ -24,7 +24,7 @@ SPARKLE="$BUILD/Sparkle"
 
 # 1. Sparkle (the auto-updater), downloaded once.
 if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
-    echo "Downloading Sparkle $SPARKLE_VERSION…"
+    echo "Downloading Sparkle ${SPARKLE_VERSION}..."
     mkdir -p "$SPARKLE"
     curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz" \
         | tar -xJ -C "$SPARKLE"
