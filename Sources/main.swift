@@ -19,10 +19,11 @@ enum Action: UInt32 {
 // Mirrors Windows 11's Win + arrow behaviour:
 //
 //   ⌥⌘←  normal/maximized → left half
-//        left half        → right half of the screen to the left (or of this screen if there is none)
+//        left half        → right half of the next screen to the left (wrapping round to the
+//                           rightmost screen; with one screen, the right half of this one)
 //        right half       → back to the size and place it had before snapping
 //        top-/bottom-right quarter → top-/bottom-left quarter
-//        top-/bottom-left quarter  → top-/bottom-right quarter of the screen to the left (or this screen)
+//        top-/bottom-left quarter  → top-/bottom-right quarter of the next screen to the left (wrapping)
 //   ⌥⌘→  the mirror image of ⌥⌘←
 //   ⌥⌘↑  left/right half → top quarter on that side
 //        bottom quarter  → half on that side
@@ -57,9 +58,9 @@ final class Snapper {
             case .right?:       restore(window)
             case .topRight?:    snap(window, to: .topLeft, on: screen, from: slot)
             case .bottomRight?: snap(window, to: .bottomLeft, on: screen, from: slot)
-            case .left?:        snap(window, to: .right, on: neighbour(of: screen, toTheLeft: true) ?? screen, from: slot)
-            case .topLeft?:     snap(window, to: .topRight, on: neighbour(of: screen, toTheLeft: true) ?? screen, from: slot)
-            case .bottomLeft?:  snap(window, to: .bottomRight, on: neighbour(of: screen, toTheLeft: true) ?? screen, from: slot)
+            case .left?:        snap(window, to: .right, on: nextScreen(after: screen, toTheLeft: true), from: slot)
+            case .topLeft?:     snap(window, to: .topRight, on: nextScreen(after: screen, toTheLeft: true), from: slot)
+            case .bottomLeft?:  snap(window, to: .bottomRight, on: nextScreen(after: screen, toTheLeft: true), from: slot)
             case .maximized?, nil: snap(window, to: .left, on: screen, from: slot)
             }
 
@@ -68,9 +69,9 @@ final class Snapper {
             case .left?:        restore(window)
             case .topLeft?:     snap(window, to: .topRight, on: screen, from: slot)
             case .bottomLeft?:  snap(window, to: .bottomRight, on: screen, from: slot)
-            case .right?:       snap(window, to: .left, on: neighbour(of: screen, toTheLeft: false) ?? screen, from: slot)
-            case .topRight?:    snap(window, to: .topLeft, on: neighbour(of: screen, toTheLeft: false) ?? screen, from: slot)
-            case .bottomRight?: snap(window, to: .bottomLeft, on: neighbour(of: screen, toTheLeft: false) ?? screen, from: slot)
+            case .right?:       snap(window, to: .left, on: nextScreen(after: screen, toTheLeft: false), from: slot)
+            case .topRight?:    snap(window, to: .topLeft, on: nextScreen(after: screen, toTheLeft: false), from: slot)
+            case .bottomRight?: snap(window, to: .bottomLeft, on: nextScreen(after: screen, toTheLeft: false), from: slot)
             case .maximized?, nil: snap(window, to: .right, on: screen, from: slot)
             }
 
@@ -159,6 +160,14 @@ final class Snapper {
     }
 
     // MARK: Screens
+
+    /// The next screen in that direction. Past the last screen it wraps around to the
+    /// screen at the far other end, like Windows. With one screen, that's the same screen.
+    private func nextScreen(after screen: NSScreen, toTheLeft: Bool) -> NSScreen {
+        if let next = neighbour(of: screen, toTheLeft: toTheLeft) { return next }
+        let byPosition = NSScreen.screens.sorted { axRect(of: $0.frame).minX < axRect(of: $1.frame).minX }
+        return (toTheLeft ? byPosition.last : byPosition.first) ?? screen
+    }
 
     /// The nearest screen to the left (or right) of this one.
     private func neighbour(of screen: NSScreen, toTheLeft: Bool) -> NSScreen? {
