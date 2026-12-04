@@ -460,10 +460,9 @@ final class WindowLayout {
         var targets: [(window: AXUIElement, frame: CGRect)] = []
         for w in allWindows() {
             guard let f = snapper.frame(of: w.window) else { continue }
-            let screen = NSScreen.screens.max(by: { a, b in
+            guard let screen = NSScreen.screens.max(by: { a, b in
                 area(snapper.axRect(of: a.frame).intersection(f)) < area(snapper.axRect(of: b.frame).intersection(f))
-            }) ?? NSScreen.main
-            guard let screen = screen else { continue }
+            }) ?? NSScreen.main else { continue }
             let target = snapper.axRect(of: screen.visibleFrame)
             snapper.setFrame(w.window, target)
             targets.append((w.window, target))
