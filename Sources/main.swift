@@ -456,15 +456,37 @@ final class WindowLayout {
     /// Display disconnected: make every window fill the screen it's on, then minimize it.
     func maximizeAndMinimizeAll() {
         guard enabled else { return }
+        // 1. Make every window fill its screen.
+        var targets: [(window: AXUIElement, frame: CGRect)] = []
         for w in allWindows() {
             guard let f = snapper.frame(of: w.window) else { continue }
             let screen = NSScreen.screens.max(by: { a, b in
                 area(snapper.axRect(of: a.frame).intersection(f)) < area(snapper.axRect(of: b.frame).intersection(f))
             }) ?? NSScreen.main
-            if let screen { snapper.setFrame(w.window, snapper.axRect(of: screen.visibleFrame)) }
-            AXUIElementSetAttributeValue(w.window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
-            minimizedByUs.append(w.window)
+            guard let screen = screen else { continue }
+            let target = snapper.axRect(of: screen.visibleFrame)
+            snapper.setFrame(w.window, target)
+            targets.append((w.window, target))
         }
+        // 2. Many apps resize a moment later, and minimizing first would keep the old size.
+        //    Wait, set the size again for any window that didn't take it, wait, then minimize.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            for t in targets where !Self.close(snapper.frame(of: t.window), t.frame) {
+                snapper.setFrame(t.window, t.frame)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                for t in targets {
+                    AXUIElementSetAttributeValue(t.window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+                    self?.minimizedByUs.append(t.window)
+                }
+            }
+        }
+    }
+
+    private static func close(_ a: CGRect?, _ b: CGRect) -> Bool {
+        guard let a = a else { return false }
+        return abs(a.minX - b.minX) < 10 && abs(a.minY - b.minY) < 10
+            && abs(a.width - b.width) < 30 && abs(a.height - b.height) < 30
     }
 
     // MARK: Helpers
