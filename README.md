@@ -19,7 +19,7 @@ Snap can open other apps for you when you plug into a dock or external display (
 
 In the Snap menu, choose **Docked Apps → Add App…** and pick the apps. From then on, when an external display connects, Snap opens any of them that aren't running yet. With **Quit Them When Undocked** on (the default), Snap quits them again when the last external display is unplugged. **Open Them Now** opens them straight away.
 
-**Arrange Windows When Docking** (on by default) keeps your window layout for the external display. While it's connected, Snap notes where every window is, every few seconds. When you unplug it, Snap maximizes the windows on the laptop screen (filling it, not full-screen mode). When you plug it back in, every window goes back to the half or quarter it was in. Minimized and full-screen windows are left alone.
+**Arrange Windows When Docking** (on by default) keeps your window layout for the external display. While it's connected, Snap notes where every window is, every few seconds. When you unplug it, Snap makes every window fill the laptop screen (not full-screen mode) and minimizes it to the Dock, so it opens full-size when you click it. When you plug the display back in, Snap brings those windows back and puts every window in the half or quarter it was in. Minimized and full-screen windows are left alone.
 
 **Natural Scrolling Off When Docked** turns macOS's natural scrolling off while an external display is connected (for a mouse wheel) and back on when it isn't (for the trackpad). This is better than reversing the mouse with a utility, which confuses plugins that read the system setting, such as FabFilter's.
 

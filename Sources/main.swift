@@ -376,8 +376,9 @@ enum NaturalScrolling {
 //
 // While an external display is connected, Snap keeps a note of where every window is
 // (your halves and quarters). When the display goes away, it maximizes the windows on the
-// laptop screen (filling it, not full-screen mode). When the display comes back, it puts
-// every window back where it was.
+// laptop screen (filling it, not full-screen mode) and minimizes them to the Dock, so they
+// open full-size when clicked. When the display comes back, it brings those windows back
+// and puts every window where it was.
 
 final class WindowLayout {
     private let enabledKey = "arrangeWindowsWhenDocking"
@@ -389,6 +390,8 @@ final class WindowLayout {
         let frame: CGRect
     }
     private var dockedLayout: [Saved] = []
+    /// Windows Snap minimized when undocking, to bring back when docking again.
+    private var minimizedByUs: [AXUIElement] = []
     private var timer: Timer?
     /// Set while screens are changing, so half-moved windows aren't recorded.
     var paused = false
@@ -424,6 +427,20 @@ final class WindowLayout {
     /// Display connected: put windows back where they were while docked.
     func restoreDocked() {
         guard enabled else { return }
+        // Bring back the windows Snap minimized, then give them a moment to finish animating.
+        let toUnminimize = minimizedByUs
+        minimizedByUs = []
+        for w in toUnminimize {
+            AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        if toUnminimize.isEmpty {
+            putBack()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.putBack() }
+        }
+    }
+
+    private func putBack() {
         var unused = dockedLayout
         for w in allWindows() {
             let t = title(of: w.window)
@@ -436,8 +453,8 @@ final class WindowLayout {
         }
     }
 
-    /// Display disconnected: maximize every window on the screen it's on.
-    func maximizeAll() {
+    /// Display disconnected: make every window fill the screen it's on, then minimize it.
+    func maximizeAndMinimizeAll() {
         guard enabled else { return }
         for w in allWindows() {
             guard let f = snapper.frame(of: w.window) else { continue }
@@ -445,6 +462,8 @@ final class WindowLayout {
                 area(snapper.axRect(of: a.frame).intersection(f)) < area(snapper.axRect(of: b.frame).intersection(f))
             }) ?? NSScreen.main
             if let screen { snapper.setFrame(w.window, snapper.axRect(of: screen.visibleFrame)) }
+            AXUIElementSetAttributeValue(w.window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            minimizedByUs.append(w.window)
         }
     }
 
@@ -568,7 +587,7 @@ final class DockedApps {
         if docked && wasDocked == false {
             windowLayout.restoreDocked()
         } else if !docked && wasDocked == true {
-            windowLayout.maximizeAll()
+            windowLayout.maximizeAndMinimizeAll()
         }
         if docked { windowLayout.startRecording() } else { windowLayout.stopRecording() }
         if switchNaturalScrolling && docked != wasDocked {
