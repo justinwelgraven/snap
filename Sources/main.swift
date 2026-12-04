@@ -233,7 +233,7 @@ final class Snapper {
     }
 
     // Accessibility uses top-left origin; NSScreen uses bottom-left. Convert.
-    private func axRect(of r: NSRect) -> CGRect {
+    func axRect(of r: NSRect) -> CGRect {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? r.height
         return CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
     }
@@ -264,7 +264,7 @@ final class Snapper {
         return (v as! AXUIElement)
     }
 
-    private func frame(of window: AXUIElement) -> CGRect? {
+    func frame(of window: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
@@ -277,7 +277,7 @@ final class Snapper {
         return CGRect(origin: point, size: size)
     }
 
-    private func setFrame(_ window: AXUIElement, _ rect: CGRect) {
+    func setFrame(_ window: AXUIElement, _ rect: CGRect) {
         var point = rect.origin
         var size = rect.size
         // Size → position → size: avoids windows getting clamped when they move between screens.
@@ -372,6 +372,121 @@ enum NaturalScrolling {
     }
 }
 
+// MARK: - Window layout when docking
+//
+// While an external display is connected, Snap keeps a note of where every window is
+// (your halves and quarters). When the display goes away, it maximizes the windows on the
+// laptop screen (filling it, not full-screen mode). When the display comes back, it puts
+// every window back where it was.
+
+final class WindowLayout {
+    private let enabledKey = "arrangeWindowsWhenDocking"
+
+    private struct Saved {
+        let window: AXUIElement
+        let bundleID: String?
+        let title: String?
+        let frame: CGRect
+    }
+    private var dockedLayout: [Saved] = []
+    private var timer: Timer?
+    /// Set while screens are changing, so half-moved windows aren't recorded.
+    var paused = false
+
+    var enabled: Bool {
+        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
+
+    /// Note where windows are every few seconds while docked.
+    func startRecording() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self = self, self.enabled, !self.paused, dockedApps.isDocked else { return }
+            self.record()
+        }
+        record()
+    }
+
+    func stopRecording() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func record() {
+        let now = allWindows().compactMap { w -> Saved? in
+            guard let f = snapper.frame(of: w.window) else { return nil }
+            return Saved(window: w.window, bundleID: w.bundleID, title: title(of: w.window), frame: f)
+        }
+        if !now.isEmpty { dockedLayout = now }
+    }
+
+    /// Display connected: put windows back where they were while docked.
+    func restoreDocked() {
+        guard enabled else { return }
+        var unused = dockedLayout
+        for w in allWindows() {
+            let t = title(of: w.window)
+            // Same window if it's still open; otherwise a window of the same app with the same title.
+            let sameWindow = unused.firstIndex(where: { CFEqual($0.window, w.window) })
+            let sameTitle = unused.firstIndex(where: { $0.bundleID == w.bundleID && t != nil && $0.title == t })
+            guard let i = sameWindow ?? sameTitle else { continue }
+            snapper.setFrame(w.window, unused[i].frame)
+            unused.remove(at: i)
+        }
+    }
+
+    /// Display disconnected: maximize every window on the screen it's on.
+    func maximizeAll() {
+        guard enabled else { return }
+        for w in allWindows() {
+            guard let f = snapper.frame(of: w.window) else { continue }
+            let screen = NSScreen.screens.max(by: { a, b in
+                area(snapper.axRect(of: a.frame).intersection(f)) < area(snapper.axRect(of: b.frame).intersection(f))
+            }) ?? NSScreen.main
+            if let screen { snapper.setFrame(w.window, snapper.axRect(of: screen.visibleFrame)) }
+        }
+    }
+
+    // MARK: Helpers
+
+    private func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+
+    /// Ordinary windows of visible apps: no minimized, full-screen, panel or dialog windows.
+    private func allWindows() -> [(window: AXUIElement, bundleID: String?)] {
+        var result: [(AXUIElement, String?)] = []
+        for app in NSWorkspace.shared.runningApplications
+        where app.activationPolicy == .regular && !app.isHidden && app.processIdentifier != getpid() {
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &value) == .success,
+                  let windows = value as? [AXUIElement] else { continue }
+            for w in windows where isOrdinary(w) {
+                result.append((w, app.bundleIdentifier))
+            }
+        }
+        return result
+    }
+
+    private func isOrdinary(_ w: AXUIElement) -> Bool {
+        if (attribute(w, kAXSubroleAttribute) as? String) != (kAXStandardWindowSubrole as String) { return false }
+        if (attribute(w, kAXMinimizedAttribute) as? Bool) == true { return false }
+        if (attribute(w, "AXFullScreen") as? Bool) == true { return false }
+        return true
+    }
+
+    private func title(of w: AXUIElement) -> String? {
+        attribute(w, kAXTitleAttribute) as? String
+    }
+
+    private func attribute(_ w: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(w, name as CFString, &value) == .success ? value : nil
+    }
+}
+
+let windowLayout = WindowLayout()
+
 // MARK: - Docked apps
 //
 // Opens chosen apps (mouse/keyboard tools and the like) when an external display connects,
@@ -440,6 +555,7 @@ final class DockedApps {
 
     // Screens change several times while a dock connects; act once things have settled.
     private func scheduleCheck() {
+        windowLayout.paused = true
         pendingCheck?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.check() }
         pendingCheck = work
@@ -448,6 +564,13 @@ final class DockedApps {
 
     private func check() {
         let docked = isDocked
+        windowLayout.paused = false
+        if docked && wasDocked == false {
+            windowLayout.restoreDocked()
+        } else if !docked && wasDocked == true {
+            windowLayout.maximizeAll()
+        }
+        if docked { windowLayout.startRecording() } else { windowLayout.stopRecording() }
         if switchNaturalScrolling && docked != wasDocked {
             NaturalScrolling.set(!docked)
         }
@@ -593,10 +716,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dockedMenu.addItem(quit)
 
         dockedMenu.addItem(.separator())
+        let arrange = NSMenuItem(title: "Arrange Windows When Docking", action: #selector(toggleArrangeWindows), keyEquivalent: "")
+        arrange.target = self
+        arrange.state = windowLayout.enabled ? .on : .off
+        dockedMenu.addItem(arrange)
+
         let scroll = NSMenuItem(title: "Natural Scrolling Off When Docked", action: #selector(toggleNaturalScrolling), keyEquivalent: "")
         scroll.target = self
         scroll.state = dockedApps.switchNaturalScrolling ? .on : .off
         dockedMenu.addItem(scroll)
+    }
+
+    @objc func toggleArrangeWindows() {
+        windowLayout.enabled.toggle()
+        if windowLayout.enabled && dockedApps.isDocked { windowLayout.record() }
     }
 
     @objc func toggleNaturalScrolling() {
