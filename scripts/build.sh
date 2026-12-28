@@ -14,6 +14,7 @@ cd "$(dirname "$0")/.."
 VERSION="${1:-0.0.0-dev}"
 SIGN_ID="${2:--}"
 SPARKLE_VERSION="2.10.1"
+SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
 FEED_URL="https://github.com/justinwelgraven/snap/releases/latest/download/appcast.xml"
 SPARKLE_PUBLIC_KEY="VZcHChToHmqunuOLZcPwRaEvjBYhy2lUh+bhrc+PapI="
 MIN_MACOS="13.0"
@@ -22,12 +23,17 @@ BUILD="build"
 APP="$BUILD/Snap.app"
 SPARKLE="$BUILD/Sparkle"
 
-# 1. Sparkle (the auto-updater), downloaded once.
-if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
+# 1. Sparkle (the auto-updater), downloaded once per version and checked against its checksum.
+if [ "$(cat "$SPARKLE/.version" 2>/dev/null)" != "$SPARKLE_VERSION" ]; then
     echo "Downloading Sparkle ${SPARKLE_VERSION}..."
+    rm -rf "$SPARKLE"
     mkdir -p "$SPARKLE"
-    curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz" \
-        | tar -xJ -C "$SPARKLE"
+    curl -fsSL -o "$BUILD/Sparkle.tar.xz" \
+        "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+    echo "$SPARKLE_SHA256  $BUILD/Sparkle.tar.xz" | shasum -a 256 -c -
+    tar -xJf "$BUILD/Sparkle.tar.xz" -C "$SPARKLE"
+    rm "$BUILD/Sparkle.tar.xz"
+    echo "$SPARKLE_VERSION" > "$SPARKLE/.version"
 fi
 
 # 2. App bundle skeleton.
@@ -60,7 +66,7 @@ PLIST
 
 # 3. Compile for both architectures and merge.
 for ARCH in arm64 x86_64; do
-    swiftc -O Sources/main.swift \
+    swiftc -O -wmo Sources/*.swift \
         -target "$ARCH-apple-macos$MIN_MACOS" \
         -F "$SPARKLE" -framework Sparkle \
         -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
