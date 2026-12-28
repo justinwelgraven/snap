@@ -1,5 +1,5 @@
 // The arithmetic behind snapping, with no system calls, so it can be tested on its own
-// (see Tests/geometry.swift). All rectangles use a top-left origin, like the Accessibility API.
+// (see Tests/GeometryTests.swift). All rectangles use a top-left origin, like the Accessibility API.
 
 import CoreGraphics
 
