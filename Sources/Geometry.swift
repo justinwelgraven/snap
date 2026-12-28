@@ -1,7 +1,7 @@
 // The arithmetic behind snapping, with no system calls, so it can be tested on its own
 // (see Tests/geometry.swift). All rectangles use a top-left origin, like the Accessibility API.
 
-import Foundation
+import CoreGraphics
 
 enum Slot: CaseIterable {
     case left, right, topLeft, topRight, bottomLeft, bottomRight, maximized
@@ -61,18 +61,19 @@ enum Geometry {
         let towards = others.filter {
             toTheLeft ? screens[$0].midX < here.midX : screens[$0].midX > here.midX
         }
-        for candidates in [beside, towards] where !candidates.isEmpty {
-            return candidates.min { abs(screens[$0].midX - here.midX) < abs(screens[$1].midX - here.midX) }!
-        }
-        return others.max { abs(screens[$0].midX - here.midX) < abs(screens[$1].midX - here.midX) } ?? i
+        func distance(_ j: Int) -> CGFloat { abs(screens[j].midX - here.midX) }
+        func isCloser(_ j: Int, _ k: Int) -> Bool { distance(j) < distance(k) }
+        return beside.min(by: isCloser) ?? towards.min(by: isCloser) ?? others.max(by: isCloser) ?? i
     }
 
     /// The nearest screen above or below, if there is one.
     static func verticalNeighbour(of i: Int, screens: [CGRect], above: Bool) -> Int? {
         let here = screens[i]
-        return screens.indices
-            .filter { $0 != i && (above ? screens[$0].maxY <= here.minY + 1 : screens[$0].minY >= here.maxY - 1) }
-            .min { abs(screens[$0].midY - here.midY) < abs(screens[$1].midY - here.midY) }
+        func distance(_ j: Int) -> CGFloat { abs(screens[j].midY - here.midY) }
+        let candidates = screens.indices.filter { (j: Int) -> Bool in
+            j != i && (above ? screens[j].maxY <= here.minY + 1 : screens[j].minY >= here.maxY - 1)
+        }
+        return candidates.min(by: { distance($0) < distance($1) })
     }
 
     /// Keeps a window's relative size and place when it goes from one screen area to another.

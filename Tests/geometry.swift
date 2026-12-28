@@ -1,5 +1,6 @@
 // Checks the arithmetic. Run with scripts/test.sh.
 
+import CoreGraphics
 import Foundation
 
 var failures = 0
