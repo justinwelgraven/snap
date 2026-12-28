@@ -11,7 +11,7 @@ func check(_ ok: Bool, _ what: String, _ detail: String = "") {
 func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
 @main struct WindowTests {
-    static func main() {
+    @MainActor static func main() {
         guard AXIsProcessTrusted() else {
             print("::warning::Window tests skipped: no Accessibility permission here")
             return

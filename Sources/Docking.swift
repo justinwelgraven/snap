@@ -265,7 +265,7 @@ final class DockedApps {
     // After waking, displays can take a few seconds longer to come back.
     private func scheduleCheck(after seconds: Double = 2) {
         windowLayout.paused = true
-        earliestCheck = max(earliestCheck, .now() + seconds)
+        earliestCheck = max(earliestCheck, DispatchTime.now() + seconds)
         pendingCheck?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.check() }
         pendingCheck = work
