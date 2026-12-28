@@ -6,7 +6,7 @@ It works like Windows 11's Win + arrow keys, using **⌥⌘ + arrows**:
 
 | Shortcut | What happens |
 | --- | --- |
-| ⌥⌘← / ⌥⌘→ | Snap to the left / right half. Press again to move to the next screen (or the other half if you have one screen). From the opposite half, it goes back to its original size. From a quarter, it moves to the quarter on that side. |
+| ⌥⌘← / ⌥⌘→ | Snap to the left / right half. Press again to move to the next screen (or the other half if you have one screen). From the opposite half, it goes back to its original size, on the screen it's on now. From a quarter, it moves to the quarter on that side. |
 | ⌥⌘↑ | From a half: top quarter on that side. From a bottom quarter: back to the half. From a top quarter or a normal window: maximize. When already maximized: move to the screen above, if you have one. |
 | ⌥⌘↓ | From a half: bottom quarter on that side. From a top quarter: back to the half. From maximized: back to its original size. From a bottom quarter or a normal window: minimize. |
 | ⌥⌘⇧ + arrow | Move the window to the next screen in that direction, like Win + Shift + arrow. A snapped or maximized window keeps its position; others keep their relative size and place. |
@@ -47,7 +47,8 @@ The workflow needs three repository secrets: `SIGNING_CERT_P12`, `SIGNING_CERT_P
 ## Building locally
 
 ```bash
+scripts/test.sh           # runs the tests
 scripts/build.sh          # creates build/Snap.app (ad hoc signed)
 ```
 
-Needs Xcode Command Line Tools (`xcode-select --install`).
+Needs Xcode Command Line Tools (`xcode-select --install`). Pushing a branch other than `main` tests and builds it on GitHub without releasing it.
